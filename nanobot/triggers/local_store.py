@@ -206,23 +206,28 @@ class LocalTriggerStore:
             return delivery
 
     def claim_deliveries(self) -> list[TriggerDelivery]:
+        return list(self.iter_claimed_deliveries())
+
+    def iter_claimed_deliveries(self) -> Generator[TriggerDelivery, None, None]:
         self._ensure_dirs()
-        claimed: list[TriggerDelivery] = []
         with self._lock:
-            for path in sorted(self.inbox_dir.glob("*.json"))[:20]:
+            paths = sorted(self.inbox_dir.glob("*.json"))[:20]
+        for path in paths:
+            with self._lock:
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
                     delivery = TriggerDelivery.from_dict(
                         data.get("delivery", data),
                         path=self.processing_dir / path.name,
                     )
+                except FileNotFoundError:
+                    continue
                 except Exception:
                     logger.exception("Trigger: failed to parse delivery {}", path)
                     self._move_bad_delivery_unlocked(path)
                     continue
                 os.replace(path, cast(Path, delivery.path))
-                claimed.append(delivery)
-        return claimed
+            yield delivery
 
     def recover_processing_deliveries(self) -> int:
         self._ensure_dirs()

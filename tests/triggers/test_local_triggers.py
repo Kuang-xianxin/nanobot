@@ -530,7 +530,8 @@ async def test_local_trigger_queue_error_and_interruption_handling(tmp_path: Pat
         chat_id="chat-1",
         session_key="websocket:chat-1",
     )
-    interrupt_delivery = interrupt_store.enqueue(interrupt_trigger.id, "Review failed CI")
+    first = interrupt_store.enqueue(interrupt_trigger.id, "Review failed CI")
+    second = interrupt_store.enqueue(interrupt_trigger.id, "Review the next build")
     started = asyncio.Event()
 
     async def _submit_hang(*_args, **_kwargs):
@@ -552,12 +553,18 @@ async def test_local_trigger_queue_error_and_interruption_handling(tmp_path: Pat
         with suppress(asyncio.CancelledError):
             await task
 
-        reclaimed = interrupt_store.claim_deliveries()
-        assert len(reclaimed) == 1
-        assert reclaimed[0].trigger_id == interrupt_trigger.id
-        assert reclaimed[0].attempts == 1
-        assert reclaimed[0].last_error == "CancelledError"
-        record = _read_run_record(interrupt_store, interrupt_delivery.id)
+        restarted = LocalTriggerStore(interrupt_dir)
+        restarted.recover_processing_deliveries()
+        reclaimed = {delivery.id: delivery for delivery in restarted.claim_deliveries()}
+        assert set(reclaimed) == {first.id, second.id}
+        interrupted = reclaimed.pop(subagents.run_scheduled_task.await_args.kwargs["run_id"])
+        assert interrupted.trigger_id == interrupt_trigger.id
+        assert interrupted.attempts == 1
+        assert interrupted.last_error == "CancelledError"
+        (pending,) = reclaimed.values()
+        assert pending.attempts == 0
+        assert pending.last_error is None
+        record = _read_run_record(interrupt_store, interrupted.id)
         assert record["status"] == "interrupted"
         assert record["attempts"] == 1
     finally:

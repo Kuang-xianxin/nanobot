@@ -33,13 +33,14 @@ async def run_local_trigger_queue(
     while True:
         await gate.wait_until_open()
         with gate.activity():
-            deliveries = store.claim_deliveries()
-            for delivery in deliveries:
+            handled = False
+            for delivery in store.iter_claimed_deliveries():
+                handled = True
                 await _run_delivery(
                     store, delivery, subagents=subagents,
                     is_channel_enabled=is_channel_enabled,
                 )
-        if not deliveries:
+        if not handled:
             await asyncio.sleep(poll_interval_s)
 
 
